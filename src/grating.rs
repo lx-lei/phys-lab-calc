@@ -20,7 +20,7 @@
 //!   再由 `u(d)/d = cotθ · u(θ)` 传播
 //! - 合成 `u_c = √(u_A² + u_B²)`，扩展不确定度 `U = 2·u_c`
 
-use crate::stats::{linear_fit, mean, std_dev_sample, LinearFit};
+use crate::stats::{LinearFit, linear_fit, mean, std_dev_sample};
 use std::f64::consts::PI;
 use thiserror::Error;
 
@@ -118,8 +118,12 @@ pub struct LineSummary {
     pub lambda_nm: f64,
     /// 该谱线各次 d 的平均 (nm)
     pub d_mean_nm: f64,
-    /// 与标称值 d0 的相对误差 (%)
+    /// 与标称值 d0 的相对误差 (%)，用**未舍入**的 d̄ 计算
     pub rel_err_pct: f64,
+    /// 报告口径的相对误差 (%)：先把 d̄ 舍入到 10⁻³ mm 的三位小数（即 1 nm）再与 d0 比较。
+    ///
+    /// 报告范例绿光写 0.11%，全精度是 0.096%——差别来自这里。
+    pub rel_err_pct_report: f64,
     pub u_a_nm: f64,
     pub u_b_nm: f64,
     pub u_c_nm: f64,
@@ -142,6 +146,8 @@ pub struct GratingResult {
     pub d_overall_mean_nm: f64,
     /// 总平均与标称值的相对误差 (%)
     pub overall_rel_err_pct: f64,
+    /// 总平均与标称值的相对误差 (%)，报告口径（d̄ 先舍入到 1 nm）
+    pub overall_rel_err_pct_report: f64,
     /// 各谱线 d̄ 之间的最大相对离散 (%)
     pub spread_pct: f64,
 }
@@ -175,6 +181,14 @@ fn angle_diff_deg(left: f64, right: f64) -> f64 {
     if raw > 180.0 { 360.0 - raw } else { raw }
 }
 
+/// 报告口径的百分差：先把 d̄ 舍入到 1 nm（即 10⁻³ mm 的三位小数）再与 d0 比较。
+///
+/// 报告范例绿光 d̄ 写 3.337×10⁻³ mm、百分差写 0.11%，
+/// 而用未舍入的 d̄ = 3.3365×10⁻³ mm 算出来是 0.096%。
+pub fn rel_err_from_rounded_mean(d_mean_nm: f64, d0_nm: f64) -> f64 {
+    (d_mean_nm.round() - d0_nm).abs() / d0_nm * 100.0
+}
+
 /// 执行实验4 的完整计算。
 ///
 /// # Errors
@@ -189,11 +203,11 @@ pub fn compute(
         return Err(GratingError::NoLines);
     }
     for line in &p.lines {
-        if !(line.lambda_nm > 0.0) {
+        if !line.lambda_nm.is_finite() || line.lambda_nm <= 0.0 {
             return Err(GratingError::BadLambda(line.name.clone(), line.lambda_nm));
         }
     }
-    if !(p.lines_per_mm > 0.0) {
+    if !p.lines_per_mm.is_finite() || p.lines_per_mm <= 0.0 {
         return Err(GratingError::BadLinesPerMm(p.lines_per_mm));
     }
     if p.delta_inst_arcmin < 0.0 {
@@ -255,17 +269,18 @@ pub fn compute(
             continue;
         }
         if mine.len() < 2 {
-            return Err(GratingError::TooFewMeasurements(line.name.clone(), mine.len()));
+            return Err(GratingError::TooFewMeasurements(
+                line.name.clone(),
+                mine.len(),
+            ));
         }
 
         let ds: Vec<f64> = mine.iter().map(|r| r.d_nm).collect();
         let n = ds.len() as f64;
-        let d_mean_nm = mean(&ds).ok_or_else(|| {
-            GratingError::TooFewMeasurements(line.name.clone(), mine.len())
-        })?;
-        let s = std_dev_sample(&ds).ok_or_else(|| {
-            GratingError::TooFewMeasurements(line.name.clone(), mine.len())
-        })?;
+        let d_mean_nm = mean(&ds)
+            .ok_or_else(|| GratingError::TooFewMeasurements(line.name.clone(), mine.len()))?;
+        let s = std_dev_sample(&ds)
+            .ok_or_else(|| GratingError::TooFewMeasurements(line.name.clone(), mine.len()))?;
         let u_a_nm = s / n.sqrt();
         let u_b_nm = mine.iter().map(|r| r.u_b_d_nm.powi(2)).sum::<f64>().sqrt() / n;
         let u_c_nm = (u_a_nm * u_a_nm + u_b_nm * u_b_nm).sqrt();
@@ -283,6 +298,7 @@ pub fn compute(
             lambda_nm: line.lambda_nm,
             d_mean_nm,
             rel_err_pct: (d_mean_nm - d0_nm).abs() / d0_nm * 100.0,
+            rel_err_pct_report: rel_err_from_rounded_mean(d_mean_nm, d0_nm),
             u_a_nm,
             u_b_nm,
             u_c_nm,
@@ -300,6 +316,7 @@ pub fn compute(
     let d_overall_mean_nm =
         mean(&means).ok_or_else(|| GratingError::TooFewMeasurements("全部谱线".into(), 0))?;
     let overall_rel_err_pct = (d_overall_mean_nm - d0_nm).abs() / d0_nm * 100.0;
+    let overall_rel_err_pct_report = rel_err_from_rounded_mean(d_overall_mean_nm, d0_nm);
 
     let lo = means.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = means.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -311,6 +328,7 @@ pub fn compute(
         d0_nm,
         d_overall_mean_nm,
         overall_rel_err_pct,
+        overall_rel_err_pct_report,
         spread_pct,
     })
 }

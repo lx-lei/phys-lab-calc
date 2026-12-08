@@ -8,9 +8,9 @@
 //! 报告里 R̄ 写成 0.886 m、相对误差写成 3.6%，都是四舍五入后的值，
 //! 所以断言用报告的精度作为容差。
 
-use phys_lab_calc::angle::parse_angle_deg;
-use phys_lab_calc::grating::{compute as compute_grating, GratingParams, GratingReading};
-use phys_lab_calc::newton::{compute as compute_newton, NewtonParams, RingReading};
+use phys_lab_calc::angle::{format_dms, parse_angle_deg};
+use phys_lab_calc::grating::{GratingParams, GratingReading, compute as compute_grating};
+use phys_lab_calc::newton::{NewtonParams, RingReading, compute as compute_newton};
 
 fn close(a: f64, b: f64, eps: f64) -> bool {
     (a - b).abs() < eps
@@ -108,10 +108,24 @@ fn newton_matches_report_summary() {
         "R̄ = {} 应约为 0.886 m",
         res.r_mean_m
     );
-    // 报告写相对误差 3.6%（截断到一位小数）
+
+    // 报告写相对误差 3.6%。它是先把 R̄ 舍入成 0.886 m 再算的：
+    //   (886 - 855) / 855 = 3.626%  → 3.6%
+    // 用未舍入的 R̄ = 0.886365 m 算是 3.668%，保留一位小数会变成 3.7%。
+    // 两个口径都要锁住，界面上会同时显示。
     assert!(
-        close(res.rel_err_pct, 3.6, 0.06),
-        "相对误差 = {}% 应约为 3.6%",
+        close(res.rel_err_pct_report, 3.626, 5e-3),
+        "报告口径相对误差 = {}% 应约为 3.626%",
+        res.rel_err_pct_report
+    );
+    assert!(
+        (res.rel_err_pct_report * 10.0).round() / 10.0 == 3.6,
+        "报告口径相对误差 {}% 保留一位小数应为 3.6%",
+        res.rel_err_pct_report
+    );
+    assert!(
+        close(res.rel_err_pct, 3.668, 5e-3),
+        "全精度相对误差 = {}% 应约为 3.668%",
         res.rel_err_pct
     );
 }
@@ -120,7 +134,11 @@ fn newton_matches_report_summary() {
 fn newton_fit_gives_consistent_radius() {
     let res = compute_newton(&newton_readings(), &NewtonParams::default()).unwrap();
     let fit = res.fit.expect("d²-k 应当可以拟合");
-    assert!(fit.r_squared > 0.99, "d²-k 线性度应很好，实际 R² = {}", fit.r_squared);
+    assert!(
+        fit.r_squared > 0.99,
+        "d²-k 线性度应很好，实际 R² = {}",
+        fit.r_squared
+    );
 
     // 拟合斜率给出的 R 应与逐差法结果同量级
     let r_fit = res.r_from_fit_m.unwrap();
@@ -185,26 +203,29 @@ fn grating_matches_report_theta_and_d() {
     let res = compute_grating(&grating_readings(), &GratingParams::default()).unwrap();
     assert_eq!(res.rows.len(), 12);
 
-    // 报告表 3-1：θ（度分）与 d（×10⁻³ mm），逐格核对
+    // 报告表 3-1：θ（度分）与 d（×10⁻³ mm），逐格核对。
+    // θ 在报告里保留到 0.1′，所以直接比对格式化后的度分字符串，
+    // 这样"9°56.75′ 显示成 9°56.8′"这类舍入不会被误判成公式错误。
     let expect = [
-        (7.0 + 31.0 / 60.0, 3.332),
-        (15.0 + 9.5 / 60.0, 3.334),
-        (23.0 + 6.0 / 60.0, 3.333),
-        (9.0 + 24.5 / 60.0, 3.341),
-        (19.0 + 7.0 / 60.0, 3.335),
-        (29.0 + 26.0 / 60.0, 3.334),
-        (9.0 + 56.8 / 60.0, 3.341),
-        (20.0 + 15.5 / 60.0, 3.333),
-        (31.0 + 17.0 / 60.0, 3.334),
-        (10.0 + 1.0 / 60.0, 3.329),
-        (20.0 + 20.0 / 60.0, 3.333),
-        (31.0 + 24.5 / 60.0, 3.334),
+        ("7°31′", 3.332),
+        ("15°09.5′", 3.334),
+        ("23°06′", 3.333),
+        ("9°24.5′", 3.341),
+        ("19°07′", 3.335),
+        ("29°26′", 3.334),
+        ("9°56.8′", 3.341),
+        ("20°15.5′", 3.333),
+        ("31°17′", 3.334),
+        ("10°01′", 3.329),
+        ("20°20′", 3.333),
+        ("31°24.5′", 3.334),
     ];
-    for (i, &(theta, d_1e3mm)) in expect.iter().enumerate() {
+    for (i, &(theta_text, d_1e3mm)) in expect.iter().enumerate() {
         let row = &res.rows[i];
-        assert!(
-            close(row.theta_deg, theta, 1e-6),
-            "第 {i} 行 θ = {}° 应为 {theta}°",
+        assert_eq!(
+            format_dms(row.theta_deg),
+            theta_text,
+            "第 {i} 行 θ = {}° 应显示为 {theta_text}",
             row.theta_deg
         );
         // 报告的 d 以 10⁻³ mm 为单位，保留三位小数
@@ -221,14 +242,15 @@ fn grating_matches_report_line_means_and_errors() {
     let res = compute_grating(&grating_readings(), &GratingParams::default()).unwrap();
     assert_eq!(res.lines.len(), 4);
 
-    // 报告：d̄ 依次为 3.333 / 3.337 / 3.336 / 3.332（×10⁻³ mm）
+    // 报告：d̄ 依次为 3.333 / 3.337 / 3.336 / 3.332（×10⁻³ mm），
+    // 百分差 0.01 / 0.11 / 0.08 / 0.04 —— 后者是用**已舍入**的 d̄ 算的。
     let expect = [
-        ("紫光", 3.333, 0.01),
-        ("绿光", 3.337, 0.11),
-        ("黄光Ⅰ", 3.336, 0.08),
-        ("黄光Ⅱ", 3.332, 0.04),
+        ("紫光", 3.333, 0.01, 0.0070),
+        ("绿光", 3.337, 0.11, 0.0959),
+        ("黄光Ⅰ", 3.336, 0.08, 0.0880),
+        ("黄光Ⅱ", 3.332, 0.04, 0.0377),
     ];
-    for (i, &(name, d_mean, err)) in expect.iter().enumerate() {
+    for (i, &(name, d_mean, err_report, err_full)) in expect.iter().enumerate() {
         let line = &res.lines[i];
         assert_eq!(line.name, name);
         let got = line.d_mean_nm / 1e3;
@@ -237,8 +259,13 @@ fn grating_matches_report_line_means_and_errors() {
             "{name} 的 d̄ = {got}×10⁻³ mm 应为 {d_mean}"
         );
         assert!(
-            close(line.rel_err_pct, err, 0.006),
-            "{name} 的百分差 = {}% 应为 {err}%",
+            close(line.rel_err_pct_report, err_report, 0.006),
+            "{name} 的报告口径百分差 = {}% 应为 {err_report}%",
+            line.rel_err_pct_report
+        );
+        assert!(
+            close(line.rel_err_pct, err_full, 5e-4),
+            "{name} 的全精度百分差 = {}% 应为 {err_full}%",
             line.rel_err_pct
         );
     }

@@ -15,11 +15,16 @@ pub enum AngleError {
     Empty,
     #[error("无法从 {0:?} 中解析出角度")]
     NoNumber(String),
+    #[error("角度中不能出现 {0:?}（CSV 列分隔符），度分请用 ° ′ 或空格分隔")]
+    CsvDelimiter(char),
     #[error("分/秒超出 [0, 60) 范围：{0}")]
     OutOfRange(f64),
     #[error("度分并存时度不能带小数：{0:?}（如需小数请写成 58°30′）")]
     FractionalDegree(String),
 }
+
+/// 会被 CSV 当成列分隔符的字符，角度里一律不许出现。
+const CSV_DELIMITERS: [char; 4] = [',', '，', ';', '；'];
 
 /// 解析角度输入，返回**十进制度**。
 ///
@@ -37,11 +42,19 @@ pub enum AngleError {
 ///
 /// # Errors
 ///
-/// 输入为空、找不到数字、分或秒 ≥ 60、或度分并存时度带小数时返回错误。
+/// 输入为空、找不到数字、分或秒 ≥ 60、度分并存时度带小数、
+/// 或出现逗号/分号这类 CSV 列分隔符时返回错误。
 pub fn parse_angle_deg(raw: &str) -> Result<f64, AngleError> {
     let s = raw.trim();
     if s.is_empty() {
         return Err(AngleError::Empty);
+    }
+
+    // 逗号/分号是 CSV 的列分隔符。即使被引号包住，"58,53" 也极易在
+    // Excel 里被拆成两列，静默接受会让"看起来输对了、算出来是错的"。
+    // 必须在切分数字之前就拦下。
+    if let Some(bad) = s.chars().find(|c| CSV_DELIMITERS.contains(c)) {
+        return Err(AngleError::CsvDelimiter(bad));
     }
 
     // 把各种度/分/秒符号统一换成空格，剩下的交给数字切分。
@@ -51,7 +64,7 @@ pub fn parse_angle_deg(raw: &str) -> Result<f64, AngleError> {
             '°' | 'º' | '度' => ' ',
             '′' | '\'' | '\u{2019}' | '\u{FF07}' | '分' => ' ',
             '″' | '"' | '\u{201D}' | '\u{FF02}' | '秒' => ' ',
-            ':' | '：' | ';' | '；' | '/' => ' ',
+            ':' | '：' | '/' => ' ',
             _ => c,
         })
         .collect();
@@ -112,14 +125,27 @@ mod tests {
 
     #[test]
     fn parses_standard_dms() {
-        assert!(close(parse_angle_deg("58°53′").unwrap(), 58.0 + 53.0 / 60.0));
-        assert!(close(parse_angle_deg("238°54′").unwrap(), 238.0 + 54.0 / 60.0));
+        assert!(close(
+            parse_angle_deg("58°53′").unwrap(),
+            58.0 + 53.0 / 60.0
+        ));
+        assert!(close(
+            parse_angle_deg("238°54′").unwrap(),
+            238.0 + 54.0 / 60.0
+        ));
     }
 
     #[test]
     fn accepts_every_minute_symbol_variant() {
         let expect = 58.0 + 53.0 / 60.0;
-        for s in ["58°53′", "58°53'", "58°53’", "58°53＇", "58°53\"", "58度53分"] {
+        for s in [
+            "58°53′",
+            "58°53'",
+            "58°53’",
+            "58°53＇",
+            "58°53\"",
+            "58度53分",
+        ] {
             assert!(close(parse_angle_deg(s).unwrap(), expect), "失败输入：{s}");
         }
     }
@@ -135,7 +161,10 @@ mod tests {
     #[test]
     fn accepts_fractional_minutes() {
         // 报告里 θ 出现过 15°09.5′ 这类半分钟值
-        assert!(close(parse_angle_deg("15°09.5′").unwrap(), 15.0 + 9.5 / 60.0));
+        assert!(close(
+            parse_angle_deg("15°09.5′").unwrap(),
+            15.0 + 9.5 / 60.0
+        ));
     }
 
     #[test]
@@ -155,7 +184,10 @@ mod tests {
 
     #[test]
     fn tolerates_surrounding_whitespace() {
-        assert!(close(parse_angle_deg("  58°53′  ").unwrap(), 58.0 + 53.0 / 60.0));
+        assert!(close(
+            parse_angle_deg("  58°53′  ").unwrap(),
+            58.0 + 53.0 / 60.0
+        ));
     }
 
     #[test]
@@ -165,7 +197,10 @@ mod tests {
 
     #[test]
     fn rejects_input_without_digits() {
-        assert!(matches!(parse_angle_deg("abc"), Err(AngleError::NoNumber(_))));
+        assert!(matches!(
+            parse_angle_deg("abc"),
+            Err(AngleError::NoNumber(_))
+        ));
     }
 
     #[test]
@@ -185,8 +220,13 @@ mod tests {
 
     #[test]
     fn comma_is_not_a_degree_minute_separator() {
-        // "58,53" 会和 CSV 列分隔符冲突，必须被当成无法解析
-        assert!(matches!(parse_angle_deg("58,53"), Err(AngleError::NoNumber(_))));
+        // "58,53" 会和 CSV 列分隔符冲突，必须被明确拒绝而不是静默解析
+        for s in ["58,53", "58，53", "58;53", "58；53"] {
+            assert!(
+                matches!(parse_angle_deg(s), Err(AngleError::CsvDelimiter(_))),
+                "失败输入：{s}"
+            );
+        }
     }
 
     #[test]
@@ -206,7 +246,13 @@ mod tests {
 
     #[test]
     fn round_trips_through_format_and_parse() {
-        for deg in [7.5166666667, 15.1583333333, 23.1, 29.4333333333, 31.4083333333] {
+        for deg in [
+            7.5166666667,
+            15.1583333333,
+            23.1,
+            29.4333333333,
+            31.4083333333,
+        ] {
             let text = format_dms(deg);
             let back = parse_angle_deg(&text).unwrap();
             // 0.1′ 的量化误差上限是 0.05′ = 8.3e-4 度

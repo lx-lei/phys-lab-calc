@@ -21,7 +21,7 @@
 //! 报告范例里 m 取 12…8、n 取 7…3，两组环互不重叠，
 //! 所以各组 R 的 B 类分量相互独立，均值的 B 类不确定度按 `√Σu_i² / n` 合成。
 
-use crate::stats::{linear_fit, mean, std_dev_sample, LinearFit};
+use crate::stats::{LinearFit, linear_fit, mean, std_dev_sample};
 use thiserror::Error;
 
 /// 一个暗环的原始读数（标尺读数，单位 mm）。
@@ -87,8 +87,13 @@ pub struct NewtonResult {
     pub r_values_m: Vec<f64>,
     /// R̄ (m)
     pub r_mean_m: f64,
-    /// 相对误差 ε (%)
+    /// 相对误差 ε (%)，用**未舍入**的 R̄ 计算
     pub rel_err_pct: f64,
+    /// 报告口径的相对误差 (%)：先把 R̄ 舍入到 0.001 m（报告表格的精度）再与 R标 比较。
+    ///
+    /// 报告范例写 3.6%，全精度是 3.67%——差别来自这里，
+    /// 界面同时给出两个值，避免"程序算的跟报告对不上"的困惑。
+    pub rel_err_pct_report: f64,
     /// A 类不确定度 (m)
     pub u_a_m: f64,
     /// B 类不确定度 (m)
@@ -124,6 +129,15 @@ pub enum NewtonError {
     TooFewPairs(usize),
 }
 
+/// 报告口径的相对误差：先把 R̄ 舍入到 0.001 m 再与 R标 比较。
+///
+/// 报告范例 R̄ 写 0.886 m、相对误差写 3.6%，
+/// 而用未舍入的 R̄ = 0.886365 m 算出来是 3.67%。
+pub fn rel_err_from_rounded_mean(r_mean_m: f64, r_ref_mm: f64) -> f64 {
+    let rounded_mm = (r_mean_m * 1000.0).round();
+    (rounded_mm - r_ref_mm).abs() / r_ref_mm * 100.0
+}
+
 /// 执行实验3 的完整计算。
 ///
 /// # Errors
@@ -133,10 +147,10 @@ pub fn compute(readings: &[RingReading], p: &NewtonParams) -> Result<NewtonResul
     if p.delta_k == 0 {
         return Err(NewtonError::ZeroDeltaK);
     }
-    if !(p.lambda_nm > 0.0) {
+    if !p.lambda_nm.is_finite() || p.lambda_nm <= 0.0 {
         return Err(NewtonError::BadLambda(p.lambda_nm));
     }
-    if !(p.r_ref_mm > 0.0) {
+    if !p.r_ref_mm.is_finite() || p.r_ref_mm <= 0.0 {
         return Err(NewtonError::BadRef(p.r_ref_mm));
     }
     if p.delta_inst_mm < 0.0 {
@@ -155,7 +169,7 @@ pub fn compute(readings: &[RingReading], p: &NewtonParams) -> Result<NewtonResul
             return Err(NewtonError::DuplicateRing(r.k));
         }
         let d = r.right_mm - r.left_mm;
-        if !(d > 0.0) {
+        if !d.is_finite() || d <= 0.0 {
             return Err(NewtonError::NonPositiveDiameter(r.k, r.right_mm, r.left_mm));
         }
         rows.push(RingRow {
@@ -218,6 +232,7 @@ pub fn compute(readings: &[RingReading], p: &NewtonParams) -> Result<NewtonResul
     let n = r_values_m.len() as f64;
     let r_mean_m = mean(&r_values_m).ok_or(NewtonError::TooFewPairs(r_values_m.len()))?;
     let rel_err_pct = (r_mean_m * 1000.0 - p.r_ref_mm).abs() / p.r_ref_mm * 100.0;
+    let rel_err_pct_report = rel_err_from_rounded_mean(r_mean_m, p.r_ref_mm);
 
     // A 类：s / √n
     let s = std_dev_sample(&r_values_m).ok_or(NewtonError::TooFewPairs(r_values_m.len()))?;
@@ -238,6 +253,7 @@ pub fn compute(readings: &[RingReading], p: &NewtonParams) -> Result<NewtonResul
         r_values_m,
         r_mean_m,
         rel_err_pct,
+        rel_err_pct_report,
         u_a_m,
         u_b_m,
         u_c_m,
@@ -269,7 +285,10 @@ mod tests {
             delta_k: 0,
             ..Default::default()
         };
-        assert_eq!(compute(&[reading(12, 5.0, 11.0)], &p), Err(NewtonError::ZeroDeltaK));
+        assert_eq!(
+            compute(&[reading(12, 5.0, 11.0)], &p),
+            Err(NewtonError::ZeroDeltaK)
+        );
     }
 
     #[test]

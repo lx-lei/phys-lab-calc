@@ -8,16 +8,18 @@
 //! `anyhow` 只出现在二进制入口。
 
 pub mod angle;
+pub mod csv_io;
 pub mod grating;
 pub mod newton;
 pub mod stats;
 
-pub use angle::{format_dms, parse_angle_deg, AngleError};
+pub use angle::{AngleError, format_dms, parse_angle_deg};
 pub use grating::{
-    compute as compute_grating, GratingError, GratingParams, GratingReading, GratingResult,
-    GratingRow, LineSummary, SpectralLine,
+    GratingError, GratingParams, GratingReading, GratingResult, GratingRow, LineSummary,
+    SpectralLine, compute as compute_grating, rel_err_from_rounded_mean as grating_rel_err_report,
 };
 pub use newton::{
-    compute as compute_newton, NewtonError, NewtonParams, NewtonResult, RingReading, RingRow,
+    NewtonError, NewtonParams, NewtonResult, RingReading, RingRow, compute as compute_newton,
+    rel_err_from_rounded_mean as newton_rel_err_report,
 };
-pub use stats::{linear_fit, mean, std_dev_sample, LinearFit};
+pub use stats::{LinearFit, linear_fit, mean, std_dev_sample};

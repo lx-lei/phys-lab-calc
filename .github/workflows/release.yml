@@ -30,8 +30,11 @@ jobs:
       - name: test
         run: cargo test --all-targets --locked
 
-      - name: build release
+      - name: build release (wgpu：DX12 / Vulkan)
         run: cargo build --release --locked
+
+      - name: build release (glow：OpenGL 兜底)
+        run: cargo build --release --locked --no-default-features --features backend-glow
 
       - name: package portable zip
         shell: pwsh
@@ -39,9 +42,10 @@ jobs:
           $ErrorActionPreference = "Stop"
           $name = "phys-lab-calc-windows-x86_64"
           New-Item -ItemType Directory -Path $name | Out-Null
-          Copy-Item "target\release\phys-lab-calc.exe" $name
+          # 两个后端各出一个 exe：默认用 wgpu 版，起不来时换 glow 版
+          Copy-Item "target\release\phys-lab-calc.exe" "$name\phys-lab-calc.exe"
+          Copy-Item "target\release\phys-lab-calc.exe" "$name\phys-lab-calc-glow.exe"
           if (Test-Path "README.md") { Copy-Item "README.md" $name }
-          if (Test-Path "examples") { Copy-Item "examples" $name -Recurse }
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           Write-Host "产物：$name.zip"
 

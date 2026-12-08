@@ -34,14 +34,12 @@ eframe = { version = "0.38", default-features = false, features = [
     "accesskit",
     "links",
 ] }
-egui_extras = "0.38"
-# egui_plot 0.39 依赖 egui ^0.38，与 eframe 0.38 兼容（版本号只是各自独立编号）
 egui_plot = "0.39"
 rfd = "0.18"
 thiserror = "2"
-anyhow = "1"
 csv = "1"
-serde = { version = "1", features = ["derive"] }
+# 中文 Windows 上 Excel 另存的 CSV 默认是 GBK，读入时要做编码兜底
+encoding_rs = "0.8"
 
 [profile.release]
 opt-level = 3
