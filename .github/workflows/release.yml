@@ -7,7 +7,7 @@ on:
       - "v*"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   windows-portable:
@@ -24,29 +24,58 @@ jobs:
       - name: fmt
         run: cargo fmt --all --check
 
-      - name: clippy
+      - name: clippy (wgpu)
         run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: clippy (glow)
+        run: cargo clippy --all-targets --locked --no-default-features --features backend-glow -- -D warnings
 
       - name: test
         run: cargo test --all-targets --locked
 
+      - name: prepare staging dir
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path phys-lab-calc-windows-x86_64 | Out-Null
+
+      # 关键：两次构建的产物路径都是 target\release\phys-lab-calc.exe，
+      # 后一次会覆盖前一次。必须在第二次构建之前就把 wgpu 版拷走。
       - name: build release (wgpu：DX12 / Vulkan)
         run: cargo build --release --locked
 
+      - name: stage wgpu exe
+        shell: pwsh
+        run: Copy-Item "target\release\phys-lab-calc.exe" "phys-lab-calc-windows-x86_64\phys-lab-calc.exe"
+
       - name: build release (glow：OpenGL 兜底)
         run: cargo build --release --locked --no-default-features --features backend-glow
+
+      - name: stage glow exe
+        shell: pwsh
+        run: Copy-Item "target\release\phys-lab-calc.exe" "phys-lab-calc-windows-x86_64\phys-lab-calc-glow.exe"
+
+      # 两个 exe 必须是不同的二进制，否则说明拷早了或拷晚了，产物不可信
+      - name: verify two distinct binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = "phys-lab-calc-windows-x86_64"
+          $a = (Get-FileHash "$dir\phys-lab-calc.exe" -Algorithm SHA256).Hash
+          $b = (Get-FileHash "$dir\phys-lab-calc-glow.exe" -Algorithm SHA256).Hash
+          Write-Host "wgpu: $a"
+          Write-Host "glow: $b"
+          if ($a -eq $b) {
+            throw "两个 exe 完全相同，staging 顺序有问题"
+          }
+          Get-ChildItem $dir | Format-Table Name, Length
 
       - name: package portable zip
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $name = "phys-lab-calc-windows-x86_64"
-          New-Item -ItemType Directory -Path $name | Out-Null
-          # 两个后端各出一个 exe：默认用 wgpu 版，起不来时换 glow 版
-          Copy-Item "target\release\phys-lab-calc.exe" "$name\phys-lab-calc.exe"
-          Copy-Item "target\release\phys-lab-calc.exe" "$name\phys-lab-calc-glow.exe"
           if (Test-Path "README.md") { Copy-Item "README.md" $name }
-          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          if (Test-Path "examples") { Copy-Item "examples" $name -Recurse }
+          Compress-Archive -Path $name -DestinationPath "$name.zip" -Force
           Write-Host "产物：$name.zip"
 
       - uses: actions/upload-artifact@v4
@@ -54,3 +83,15 @@ jobs:
           name: phys-lab-calc-windows-x86_64
           path: phys-lab-calc-windows-x86_64.zip
           if-no-files-found: error
+
+      # 只有推 tag 时才发 Release；手动触发只产出 artifact
+      - name: publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release create $env:GITHUB_REF_NAME `
+            phys-lab-calc-windows-x86_64.zip `
+            --title "phys-lab-calc $env:GITHUB_REF_NAME" `
+            --notes "Windows 便携版（解压即用）。`n`n- phys-lab-calc.exe：DX12 / Vulkan（默认用这个）`n- phys-lab-calc-glow.exe：OpenGL 兜底，前者起不来时换它"
