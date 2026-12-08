@@ -1,0 +1,52 @@
+name: build-windows-portable
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-portable:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: fmt
+        run: cargo fmt --all --check
+
+      - name: clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: test
+        run: cargo test --all-targets --locked
+
+      - name: build release
+        run: cargo build --release --locked
+
+      - name: package portable zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = "phys-lab-calc-windows-x86_64"
+          New-Item -ItemType Directory -Path $name | Out-Null
+          Copy-Item "target\release\phys-lab-calc.exe" $name
+          if (Test-Path "README.md") { Copy-Item "README.md" $name }
+          if (Test-Path "examples") { Copy-Item "examples" $name -Recurse }
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          Write-Host "产物：$name.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phys-lab-calc-windows-x86_64
+          path: phys-lab-calc-windows-x86_64.zip
+          if-no-files-found: error

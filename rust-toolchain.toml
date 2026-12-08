@@ -1,0 +1,5 @@
+# eframe 0.38 / egui_extras 0.38 / egui_plot 0.39 的 MSRV 都是 1.95，
+# 所以必须用最新 stable，不能装旧工具链。
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]

@@ -1,0 +1,50 @@
+[package]
+name = "phys-lab-calc"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "大学物理实验数据处理：牛顿环测透镜曲率半径、分光计测光栅常数"
+license = "MIT"
+publish = false
+
+[lib]
+name = "phys_lab_calc"
+path = "src/lib.rs"
+
+[[bin]]
+name = "phys-lab-calc"
+path = "src/main.rs"
+
+[features]
+# 两个图形后端互斥，编译期二选一。
+# 默认走 wgpu（Windows 上优先 DX12，其次 Vulkan）；
+# glow（OpenGL）版本作为老旧显卡的兜底，CI 会同时产出两个 exe。
+default = ["backend-wgpu"]
+backend-wgpu = ["eframe/wgpu"]
+backend-glow = ["eframe/glow"]
+
+[dependencies]
+# 公共特性抽出来，后端由上面的 feature 决定。
+# system_fonts + NativeOptions::system_font_fallback 让 eframe 按需加载系统中文字体，
+# Windows 上直接用微软雅黑，不需要额外打包字体文件。
+eframe = { version = "0.38", default-features = false, features = [
+    "default_fonts",
+    "system_fonts",
+    "clipboard",
+    "accesskit",
+    "links",
+] }
+egui_extras = "0.38"
+# egui_plot 0.39 依赖 egui ^0.38，与 eframe 0.38 兼容（版本号只是各自独立编号）
+egui_plot = "0.39"
+rfd = "0.18"
+thiserror = "2"
+anyhow = "1"
+csv = "1"
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
